@@ -1,0 +1,49 @@
+from pydantic import BaseModel
+from decouple import config
+
+from strtobool import strtobool
+
+
+class Settings(BaseModel):
+    PROJECT_TITLE: str = "Starlette ALL auth"
+    PROJECT_VERSION: str = "1.0.0"
+
+    POSTGRES_USER: str = config("POSTGRES_USER", default="postgres")
+    POSTGRES_PASSWORD: str = config("POSTGRES_PASSWORD", default="change-me")
+    POSTGRES_SERVER: str = config("POSTGRES_SERVER", default="localhost")
+    POSTGRES_PORT: str = config("POSTGRES_PORT", default="5432")
+    POSTGRES_DB: str = config("POSTGRES_DB", default="chat")
+
+    DATABASE_URL: str = (
+        f"postgresql+asyncpg://{POSTGRES_USER}:{POSTGRES_PASSWORD}"
+        f"@{POSTGRES_SERVER}:{POSTGRES_PORT}/{POSTGRES_DB}"
+    )
+
+    FROM: str = config("FROM", default="me")
+    MAIL_PASSWORD: str = config("MAIL_PASSWORD", default="")
+    TO_MAIL: str = config("TO_MAIL", default="")
+    MAIL_SERVER: str = config("MAIL_SERVER", default="smtp.gmail.com")
+    MAIL_PORT: int = config("MAIL_PORT", default=587, cast=int)
+
+    SECRET_KEY: str = config("SECRET", default="change-me")
+    ALGORITHM: str = "HS256"
+
+    DEBUG: bool = bool(strtobool(config("DEBUG", default="False")))
+    ALLOWED_HOSTS: str = config("ALLOWED_HOSTS", default="*")
+
+    JWT_ALGORITHM: str = config("JWT_ALGORITHM", default="HS256")
+    EMAIL_TOKEN_EXPIRY_MINUTES: int = 120
+    SESSION_EXPIRY_DAYS: int = 7
+
+    UPLOAD_FOLDER: str = config("UPLOAD_FOLDER", default="img")
+
+    TIME_FORMAT: str = "%H:%M:%S"
+    DATETIME_FORMAT: str = "%Y-%m-%d %H:%M:%S"
+    DATE_TIME: str = "%Y-%m-%d:%H:%M"
+    DATE_T: str = "%Y-%m-%dT%H:%M"
+    DATE: str = "%Y-%m-%d"
+    DATE_POINT: str = "%d.%m.%Y"
+    DATE_L: str = "%Y-%m-%dT%H-%M"
+
+
+settings = Settings()

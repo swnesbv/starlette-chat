@@ -1,0 +1,191 @@
+{% if request.user.is_authenticated or request.prv.is_authenticated %}
+<script>
+(() => {
+    "use strict";
+
+    // --- конфигурация ---
+    const WS_URL = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/chat/two_ws`;
+    const MAX_TEXT = 200;                 // соответствует maxlength textarea
+    const MAX_FILE_BYTES = 5 * 1024 * 1024;
+    const MAX_DOM_MESSAGES = 300;         // кэп узлов, чтобы DOM не рос бесконечно
+    const ALLOWED_TYPES = ["image/png", "image/jpeg"];
+    const MAX_RETRIES = 5;
+
+    const num = document.getElementById("num");
+    const msg = document.getElementById("msg");
+    const btnMsg = document.getElementById("btnmsg");
+    const messageInput = document.getElementById("messageinput");
+    const btnFile = document.getElementById("file-submit");
+    const inputFile = document.getElementById("file-input");
+
+    // страница без элементов чата — просто не инициализируемся
+    if (!num || !msg || !btnMsg || !messageInput || !btnFile || !inputFile) return;
+
+    inputFile.accept = ALLOWED_TYPES.join(",");
+
+    let ws = null;
+    let retries = 0;
+    let closedByPage = false;
+
+    const setStatus = (text) => { num.textContent = text; };
+    const setUi = (enabled) => { btnMsg.disabled = !enabled; btnFile.disabled = !enabled; };
+
+    // XSS-безопасный помощник: только textContent, никогда innerHTML
+    const el = (tag, className, text) => {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    };
+
+    const trimDom = () => {
+        while (msg.childElementCount > MAX_DOM_MESSAGES) {
+            msg.removeChild(msg.firstElementChild);
+        }
+    };
+
+    const renderPresence = (data) => {
+        const owners = Array.isArray(data.owner) ? data.owner.join(", ") : String(data.owner ?? "");
+        setStatus(`in chat: ${data.message} — ${owners} (${data.created_at || ""})`);
+    };
+
+    const addMessage = (data) => {
+        const stick = window.innerHeight + window.scrollY
+            >= document.documentElement.scrollHeight - 120;
+
+        let item;
+        if (data.file) {
+            item = el("figure", "shadow w-75 list-group-item float-end my-1");
+            const img = el("img", "my-2");
+            img.width = 64;
+            img.alt = "image";
+            img.loading = "lazy";
+            img.decoding = "async";
+            // в payload нет MIME: JPEG в base64 начинается с /9j/, PNG — с iVBOR
+            const mime = String(data.file).startsWith("/9j/") ? "image/jpeg" : "image/png";
+            img.src = `data:${mime};base64,${data.file}`;
+            item.appendChild(img);
+            item.appendChild(el("figcaption", "mx-2", String(data.owner)));
+        } else {
+            item = el("div", "shadow w-75 list-group-item float-end my-1");
+            item.appendChild(document.createTextNode(String(data.message)));
+            item.appendChild(el("span", "mx-2", String(data.owner)));
+        }
+
+        msg.appendChild(item);   // один узел вместо перепарсинга всего контейнера
+        trimDom();
+        if (stick) item.scrollIntoView({ block: "nearest" });
+    };
+
+    const onMessage = (event) => {
+        let data;
+        try { data = JSON.parse(event.data); } catch { return; }
+        if (typeof data.message === "number") { renderPresence(data); return; }
+        if (data.file || data.message) addMessage(data);
+    };
+
+    const connect = () => {
+        ws = new WebSocket(WS_URL);
+
+        ws.onopen = () => {
+            retries = 0;
+            setUi(true);
+            setStatus("connected");
+        };
+
+        ws.onmessage = onMessage;
+
+        ws.onclose = (event) => {
+            setUi(false);
+            if (closedByPage) return;
+            // 1000 — нормальное закрытие, 1008 — нет доступа/сессия истекла: не переподключаемся
+            if (event.code === 1000 || event.code === 1008) {
+                setStatus("connection closed (no access or session expired)");
+                return;
+            }
+            retries += 1;
+            if (retries > MAX_RETRIES) {
+                setStatus("failed to connect — refresh the page");
+                return;
+            }
+            const delay = Math.min(1000 * 2 ** (retries - 1), 15000);
+            setStatus(`disconnected, reconnecting in ${Math.round(delay / 1000)}s…`);
+            setTimeout(connect, delay);
+        };
+        // onerror не нужен: за ошибкой всегда следует onclose
+    };
+
+    const isOpen = () => ws !== null && ws.readyState === WebSocket.OPEN;
+
+    const sendText = () => {
+        const text = messageInput.value.trim().slice(0, MAX_TEXT);
+        if (!text) return;
+        if (!isOpen()) { setStatus("no connection — message not sent"); return; }
+        ws.send(JSON.stringify({ message: text }));
+        messageInput.value = "";
+    };
+
+    const sendFile = () => {
+        const file = inputFile.files && inputFile.files[0];
+        if (!file) return;                                        // раньше был TypeError
+        if (!ALLOWED_TYPES.includes(file.type)) {
+            setStatus("only PNG or JPEG allowed");
+            return;
+        }
+        if (file.size > MAX_FILE_BYTES) {
+            setStatus("file too large (max 5 MB)");
+            return;
+        }
+        if (!isOpen()) { setStatus("no connection — file not sent"); return; }
+
+        const reader = new FileReader();
+        reader.onload = () => {
+            const base64 = String(reader.result).split(",")[1];
+            if (base64 && isOpen()) {
+                ws.send(JSON.stringify({ file: base64 }));
+            }
+            inputFile.value = "";
+        };
+        reader.onerror = () => {
+            setStatus("file read error");
+            inputFile.value = "";
+        };
+        reader.readAsDataURL(file);
+    };
+
+    btnMsg.addEventListener("click", (event) => {
+        event.preventDefault();
+        sendText();
+    });
+
+    messageInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            sendText();
+        }
+    });
+
+    btnFile.addEventListener("click", (event) => {
+        event.preventDefault();
+        sendFile();
+    });
+
+    window.addEventListener("pagehide", () => {
+        closedByPage = true;
+        if (ws) ws.close(1000);
+    });
+
+    // возврат из bfcache: старый сокет мёртв — переподключаемся
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) {
+            closedByPage = false;
+            retries = 0;
+            connect();
+        }
+    });
+
+    setUi(false);
+    connect();
+})();
+</script>
+{% endif %}
