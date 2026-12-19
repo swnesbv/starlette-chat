@@ -30,7 +30,7 @@
             </li>
             <li class="list-group-item">
                 <sup>description:</sup>
-                <p>{{ i.description | striptags() | truncate(190, True, '...', 5) | safe }}</p>
+                <p>{{ i.description | striptags() | truncate(190, True, '...', 5) }}</p>
             </li>
             {% include "created_modified.html" %}
         </ul>
@@ -47,6 +47,5 @@
         <span class="mt-5">no groups created</span>
     {% endif %}
 </div>
-
 
 {% endblock %}

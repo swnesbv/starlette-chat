@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 from decouple import config
+from sqlalchemy import URL
 
 from strtobool import strtobool
 
@@ -11,13 +12,18 @@ class Settings(BaseModel):
     POSTGRES_USER: str = config("POSTGRES_USER", default="postgres")
     POSTGRES_PASSWORD: str = config("POSTGRES_PASSWORD", default="change-me")
     POSTGRES_SERVER: str = config("POSTGRES_SERVER", default="localhost")
-    POSTGRES_PORT: str = config("POSTGRES_PORT", default="5432")
+    POSTGRES_PORT: int = config("POSTGRES_PORT", default=5432, cast=int)
     POSTGRES_DB: str = config("POSTGRES_DB", default="chat")
 
-    DATABASE_URL: str = (
-        f"postgresql+asyncpg://{POSTGRES_USER}:{POSTGRES_PASSWORD}"
-        f"@{POSTGRES_SERVER}:{POSTGRES_PORT}/{POSTGRES_DB}"
-    )
+    # URL.create экранирует спецсимволы пароля; +asyncpg явно (в 2.1 дефолт — psycopg)
+    DATABASE_URL: str = URL.create(
+        "postgresql+asyncpg",
+        username=POSTGRES_USER,
+        password=POSTGRES_PASSWORD,
+        host=POSTGRES_SERVER,
+        port=POSTGRES_PORT,
+        database=POSTGRES_DB,
+    ).render_as_string(hide_password=False)
 
     FROM: str = config("FROM", default="me")
     MAIL_PASSWORD: str = config("MAIL_PASSWORD", default="")
@@ -47,3 +53,6 @@ class Settings(BaseModel):
 
 
 settings = Settings()
+
+if not settings.DEBUG and settings.SECRET_KEY in ("", "change-me"):
+    raise RuntimeError("Задайте SECRET в .env (не 'change-me') при DEBUG=False")

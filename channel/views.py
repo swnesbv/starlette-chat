@@ -22,15 +22,36 @@ from .opt_slc import (
     group_fernet,
 )
 
+MAX_TEXT = 200
+
 
 async def actor_id(websocket, session):
-
-    if websocket["prv"].is_authenticated:
+    prv_auth = websocket.scope.get("prv")
+    if prv_auth is not None and prv_auth.is_authenticated:
         prv = await get_privileged_user(websocket, session)
-        return prv.id if prv else None
-    if websocket["user"].is_authenticated:
-        return websocket.user.user_id
+        if prv:
+            return prv.id
+    user = websocket.scope.get("user")
+    if user is not None and user.is_authenticated:
+        return getattr(user, "user_id", None)
     return None
+
+
+def _clean_payload(data):
+    # Starlette >= 1.7: пустой кадр -> None; не-объектный JSON тоже возможен
+    if not isinstance(data, dict):
+        return None, None
+    message = data.get("message")
+    file = data.get("file")
+    if message is not None and not isinstance(message, str):
+        return None, None
+    if file is not None and not isinstance(file, str):
+        return None, None
+    if isinstance(message, str):
+        message = message.strip()[:MAX_TEXT]
+    if not (message or file):
+        return None, None
+    return message, file
 
 
 class ChannelGroup(WebSocketEndpoint):
@@ -84,8 +105,7 @@ class ChannelGroup(WebSocketEndpoint):
             self.is_who.pop(self.group_name, None)
 
     async def on_receive(self, websocket, data):
-        file = data.get("file")
-        message = data.get("message")
+        message, file = _clean_payload(data)
         if not (message or file):
             return
 
@@ -110,19 +130,20 @@ class ChannelGroup(WebSocketEndpoint):
                 created_at=datetime.now(),
             )
             if message:
-                payload = {"owner": owner_id, "message": message}
-                await ChannelBox.group_send(self.group_name, payload, history=True)
                 f = group_fernet(self.group_name)
                 new.message = f.encrypt(message.encode("utf-8")).decode("utf-8")
+                payload = {"owner": owner_id, "message": message}
             else:
                 path = await update_file(self.group_name, file)
                 if path is None:
                     return
-                payload = {"owner": owner_id, "file": file}
-                await ChannelBox.group_send(self.group_name, payload, history=True)
                 new.file = path
+                payload = {"owner": owner_id, "file": file}
             session.add(new)
             await session.commit()
+
+        # ИСПРАВЛЕНО: рассылка только после успешного commit
+        await ChannelBox.group_send(self.group_name, payload, history=True)
 
 
 class OneToOneChat(WebSocketEndpoint):
@@ -169,8 +190,7 @@ class OneToOneChat(WebSocketEndpoint):
             self.is_who.pop(self.group_name, None)
 
     async def on_receive(self, websocket, data):
-        file = data.get("file")
-        message = data.get("message")
+        message, file = _clean_payload(data)
         if not (message or file):
             return
 
@@ -196,18 +216,18 @@ class OneToOneChat(WebSocketEndpoint):
                 created_at=datetime.now(),
             )
             if message:
-                payload = {"owner": owner_id, "message": message}
-                await ChannelBox.group_send(self.group_name, payload, history=True)
                 new.message = message
+                payload = {"owner": owner_id, "message": message}
             else:
                 path = await update_file(self.group_name, file)
                 if path is None:
                     return
-                payload = {"owner": owner_id, "file": file}
-                await ChannelBox.group_send(self.group_name, payload, history=True)
                 new.file = path
+                payload = {"owner": owner_id, "file": file}
             session.add(new)
             await session.commit()
+
+        await ChannelBox.group_send(self.group_name, payload, history=True)
 
 
 class ChannelTwo(WebSocketEndpoint):
@@ -254,8 +274,7 @@ class ChannelTwo(WebSocketEndpoint):
             self.is_who.pop(self.group_name, None)
 
     async def on_receive(self, websocket, data):
-        file = data.get("file")
-        message = data.get("message")
+        message, file = _clean_payload(data)
         if not (message or file):
             return
 
@@ -266,15 +285,15 @@ class ChannelTwo(WebSocketEndpoint):
 
             new = OneChat(owner=owner_id, created_at=datetime.now())
             if message:
-                payload = {"owner": owner_id, "message": message}
-                await ChannelBox.group_send(self.group_name, payload, history=True)
                 new.message = message
+                payload = {"owner": owner_id, "message": message}
             else:
                 path = await update_file(self.group_name, file)
                 if path is None:
                     return
-                payload = {"owner": owner_id, "file": file}
-                await ChannelBox.group_send(self.group_name, payload, history=True)
                 new.file = path
+                payload = {"owner": owner_id, "file": file}
             session.add(new)
             await session.commit()
+
+        await ChannelBox.group_send(self.group_name, payload, history=True)

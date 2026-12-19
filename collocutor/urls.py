@@ -1,4 +1,3 @@
-
 from starlette.routing import Route
 
 from .views import (
@@ -11,11 +10,10 @@ from .views import (
 
 
 routes = [
-
     Route("/owner-list", call_owner),
     Route("/to-user-list", call_to_user),
-    Route("/add/{id:int}", collocutor_add, methods=["GET", "POST"]),
-    #...
+    # мутации — только POST (защита от CSRF через GET-навигацию)
+    Route("/add/{id:int}", collocutor_add, methods=["POST"]),
     Route("/create", collocutor_create, methods=["GET", "POST"]),
-    Route("/delete/{id:int}", collocutor_delete, methods=["GET", "POST"]),
+    Route("/delete/{id:int}", collocutor_delete, methods=["POST"]),
 ]

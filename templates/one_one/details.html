@@ -50,7 +50,6 @@
         <span>{{ i.message }}</span>
 
         <span class="float-end">
-        {# ОШИБКА: strftime без guard при created_at = None #}
         {% if i.created_at %}
         <time class="mx-2">{{ i.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</time>
         {% endif %}

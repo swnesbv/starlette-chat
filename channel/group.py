@@ -1,11 +1,13 @@
 from datetime import datetime
+import shutil
 
-from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from starlette.exceptions import HTTPException
 from starlette.responses import RedirectResponse, PlainTextResponse
 from starlette.templating import Jinja2Templates
 
+from account.models import User
 from account.opt_slc import auth, get_actor_id
 from db_config.storage_config import async_session
 from options_select.opt_slc import for_in, left_right_all, for_id, id_and_owner
@@ -27,11 +29,10 @@ async def group_create(request):
         actor = await get_actor_id(request, session)
         if actor is None:
             return RedirectResponse("/account/login", status_code=302)
-        stmt = await session.execute(select(GroupChat.owner).limit(0))
-        user_row = await for_id(
-            session, __import__("account.models", fromlist=["User"]).User, actor
-        )
-        owner_email = user_row.email
+        # ИСПРАВЛЕНО: обычный импорт User вместо __import__ и мусорного запроса
+        owner = await for_id(session, User, actor)
+        if owner is None:
+            return RedirectResponse("/account/login", status_code=302)
 
         form = await request.form()
         title = form.get("title")
@@ -46,7 +47,10 @@ async def group_create(request):
             created_at=datetime.now(),
         )
         session.add(new)
-        await session.flush()
+        try:
+            await session.flush()
+        except IntegrityError as exc:
+            raise HTTPException(400, "Группа с таким title уже существует") from exc
 
         f = group_fernet(new.id)
         session.add(
@@ -58,14 +62,14 @@ async def group_create(request):
             )
         )
         first_message = f.encrypt(
-            f"New message admin group-{owner_email}..!".encode("utf-8")
+            f"New message admin group-{owner.email}..!".encode("utf-8")
         ).decode("utf-8")
         session.add(
             MessageGroup(
                 owner=actor,
                 id_group=new.id,
                 message=first_message,
-                created_at=datetime.now()
+                created_at=datetime.now(),
             )
         )
         await session.commit()
@@ -92,7 +96,10 @@ async def group_update(request):
         detail.title = form.get("title") or detail.title
         detail.description = form.get("description", detail.description)
         detail.modified_at = datetime.now()
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            raise HTTPException(400, "Группа с таким title уже существует") from exc
 
     return RedirectResponse(f"/chat/group/{detail.id}", status_code=302)
 
@@ -111,6 +118,8 @@ async def group_delete(request):
         await session.delete(i)
         await session.commit()
 
+    # ИСПРАВЛЕНО: удаляем каталог Fernet-ключа удалённой группы
+    shutil.rmtree(f"./static/group/{id}", ignore_errors=True)
     return RedirectResponse("/chat/group/list", status_code=302)
 
 

@@ -19,10 +19,10 @@ class PersonCollocutor(Base):
     modified_at: Mapped[points]
 
     owner: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     community: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
 
     call_owner: Mapped["User"] = relationship(foreign_keys=[owner])

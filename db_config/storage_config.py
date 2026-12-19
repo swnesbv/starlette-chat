@@ -22,6 +22,10 @@ chapter = Annotated[str, mapped_column(String(30), unique=True, index=True)]
 affair = Annotated[str | None, mapped_column(Text, nullable=True)]
 pictures = Annotated[str | None, mapped_column(String, nullable=True)]
 points = Annotated[datetime | None, mapped_column(DateTime, nullable=True)]
+# index=True: Postgres не создаёт индексы для FK автоматически
 user_fk = Annotated[
-    int, mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    int,
+    mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    ),
 ]

@@ -8,7 +8,7 @@ from config.settings import BASE_DIR
 
 async def all_total(session, model):
     stmt = await session.execute(select(func.count(model.id)))
-    return stmt.scalars().all()
+    return stmt.scalar_one()  # было .scalars().all() -> список вместо числа
 
 
 async def for_in(session, model):
@@ -21,18 +21,12 @@ async def for_id(session, model, id):
     return stmt.scalars().first()
 
 
-async def in_all(session, model):
-    stmt = await session.execute(select(model).order_by(model.id))
-    return stmt.scalars().all()
-
-
 async def left_right_first(session, model, left, right):
     stmt = await session.execute(select(model).where(left == right))
     return stmt.scalars().first()
 
 
 async def left_right_all(session, model, left, right):
-
     stmt = await session.execute(select(model).where(left == right).order_by(model.id))
     return stmt.scalars().all()
 

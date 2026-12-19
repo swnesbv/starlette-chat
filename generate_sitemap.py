@@ -1,5 +1,5 @@
 from datetime import datetime
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urldefrag
 from urllib.request import urlopen
 from urllib.error import HTTPError, URLError
 from xml.sax.saxutils import escape
@@ -33,12 +33,17 @@ def generate_sitemap(url: str) -> None:
             soup = BeautifulSoup(response.read(), "html.parser")
 
         for link in soup.find_all("a", href=True):
-            next_url = link["href"]
+            next_url, _ = urldefrag(link["href"])  # фрагменты не плодят дубли
+            if not next_url:
+                continue
             parsed = urlparse(next_url)
+            # ИСПРАВЛЕНО: проверка схемы вместо startswith("http")
+            if parsed.scheme and parsed.scheme not in ("http", "https"):
+                continue
             if parsed.netloc and parsed.netloc != original_domain:
                 continue
-            if not next_url.startswith("http"):
-                next_url = urljoin(root, next_url)
+            if not parsed.netloc:
+                next_url = urljoin(root + "/", next_url)
             sitemap.add(next_url)
             stack.append(next_url)
 

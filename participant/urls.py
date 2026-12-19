@@ -1,4 +1,3 @@
-
 from starlette.routing import Route
 
 from .views import (
@@ -10,10 +9,9 @@ from .views import (
 
 
 routes = [
-
     Route("/list/{id:int}", participant_list),
-    Route("/{id:int}", participant_add, methods=["GET", "POST"]),
-    #...
+    # мутации — только POST
+    Route("/{id:int}", participant_add, methods=["POST"]),
     Route("/create/{id:int}", participant_create, methods=["GET", "POST"]),
-    Route("/delete/{id:int}", participant_delete, methods=["GET", "POST"]),
+    Route("/delete/{id:int}", participant_delete, methods=["POST"]),
 ]

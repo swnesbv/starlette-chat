@@ -4,6 +4,8 @@ from pathlib import Path
 import bcrypt
 import jwt
 from sqlalchemy import select, delete
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
@@ -46,24 +48,25 @@ async def prv_login(request):
     async with async_session() as session:
         stmt = await session.execute(select(User).where(User.email == email))
         user = stmt.scalars().first()
-        if not user:
+        # пароль ПЕРВЫМ, единая ошибка — без перечисления email
+        if not user or not bcrypt.checkpw(
+            password.encode("utf-8"), user.password.encode("utf-8")
+        ):
             raise HTTPException(HTTP_400_BAD_REQUEST, "Invalid login")
         if not user.privileged:
             return RedirectResponse("/account/login", status_code=302)
-        if not user.email_verified:
+        if not user.email_verified or not user.is_active:
             raise HTTPException(
                 401,
                 "Электронная почта не подтверждена. Проверьте свою почту, "
                 "чтобы узнать, как пройти верификацию.",
             )
-        if not bcrypt.checkpw(password.encode("utf-8"), user.password.encode("utf-8")):
-            raise HTTPException(HTTP_400_BAD_REQUEST, "Invalid password")
 
         user.last_login_date = datetime.now()
         await session.execute(delete(Privileged).where(Privileged.prv_in == user.id))
         prv_key = await get_random_string()
         session.add(Privileged(prv_key=prv_key, prv_in=user.id))
-        await session.commit()  # один commit вместо трёх
+        await session.commit()
 
     now = datetime.now(timezone.utc)
     payload = {
@@ -79,6 +82,7 @@ async def prv_login(request):
         path="/",
         httponly=True,
         samesite="lax",
+        secure=not settings.DEBUG,
         max_age=settings.SESSION_EXPIRY_DAYS * 86400,
     )
     return response
@@ -111,7 +115,8 @@ async def prv_update(request):
         prv = await get_privileged_user(request, session)
         if i is None:
             raise HTTPException(404, "Пользователь не найден")
-        if prv.id != i.id:
+        # guard: cookie мог истечь между декоратором и вьюхой
+        if prv is None or prv.id != i.id:
             return PlainTextResponse(
                 "You are banned - this is not your account..!", status_code=403
             )
@@ -127,6 +132,9 @@ async def prv_update(request):
         del_obj = form.get("del_bool")
         has_file = isinstance(file, UploadFile) and file.filename
 
+        if name != i.name and await left_right_first(session, User, User.name, name):
+            raise HTTPException(HTTP_400_BAD_REQUEST, "name already registered..!")
+
         i.name = name
         i.modified_at = datetime.now()
         if has_file:
@@ -135,9 +143,12 @@ async def prv_update(request):
             if i.file and Path(f".{i.file}").exists():
                 Path(f".{i.file}").unlink()
             i.file = None
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            raise HTTPException(HTTP_400_BAD_REQUEST, "name уже занят") from exc
 
-    return RedirectResponse(f"/account/details/{id}", status_code=302)
+    return RedirectResponse(f"/privileged/details/{id}", status_code=302)
 
 
 @privileged()
@@ -146,7 +157,7 @@ async def prv_delete(request):
 
     async with async_session() as session:
         prv = await get_privileged_user(request, session)
-        if prv.id != id:
+        if prv is None or prv.id != id:
             return PlainTextResponse(
                 "You are banned - this is not your account..!", status_code=403
             )
@@ -156,9 +167,9 @@ async def prv_delete(request):
         i = await left_right_first(session, User, User.id, id)
         if i is None:
             raise HTTPException(404, "Пользователь не найден")
+        await session.execute(delete(Privileged).where(Privileged.prv_in == id))
         await img.del_user(i.email)
         await session.delete(i)
-        await session.execute(delete(Privileged).where(Privileged.prv_in == id))
         await session.commit()
 
     response = RedirectResponse("/", status_code=302)
@@ -203,7 +214,16 @@ async def resend_email(request):
 @privileged()
 async def prv_list(request):
     async with async_session() as session:
-        stmt = await session.execute(select(User))
+        # ИСПРАВЛЕНО: без selectinload шаблон auth/list.html ловил MissingGreenlet
+        stmt = await session.execute(
+            select(User).options(
+                selectinload(User.user_group),
+                selectinload(User.user_chat),
+                selectinload(User.one_chat),
+                selectinload(User.user_one_one),
+                selectinload(User.user_participant),
+            )
+        )
         result = stmt.scalars().all()
     return templates.TemplateResponse(request, "auth/list.html", {"result": result})
 
@@ -215,7 +235,7 @@ async def prv_detail(request):
         i = await left_right_first(session, User, User.id, id)
         prv = await get_privileged_user(request, session)
     if i is None:
-        return RedirectResponse("/account/list", status_code=302)
+        return RedirectResponse("/privileged/list", status_code=302)
     return templates.TemplateResponse(
         request, "auth/details.html", {"i": i, "prv": prv}
     )

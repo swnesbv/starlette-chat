@@ -8,6 +8,7 @@ import anyio
 from PIL import Image, UnidentifiedImageError
 
 BASE_WIDTH = 800
+MAX_RAW_BYTES = 5 * 1024 * 1024  # серверный лимит (клиентский обходится тривиально)
 
 
 def _save_image(raw: bytes, user) -> str | None:
@@ -34,8 +35,15 @@ def _save_image(raw: bytes, user) -> str | None:
 
 
 async def update_file(user, file):
+    if not isinstance(file, str):
+        return None
+    # быстрый отсев до декодирования: base64 ~ 4/3 от размера
+    if len(file) > MAX_RAW_BYTES * 4 // 3 + 4:
+        return None
     try:
         raw = base64.b64decode(file, validate=True)
     except (binascii.Error, ValueError, TypeError):
+        return None
+    if len(raw) > MAX_RAW_BYTES:
         return None
     return await anyio.to_thread.run_sync(_save_image, raw, user)

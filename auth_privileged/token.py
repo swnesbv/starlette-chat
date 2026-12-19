@@ -27,7 +27,10 @@ async def verify_decode(request):
 
     if payload.get("scope") != "email_verification":
         raise HTTPException(401, "Invalid scope for token")
-    return payload["email"]
+    email = payload.get("email")
+    if not email:
+        raise HTTPException(401, "Invalid email token")
+    return email
 
 
 async def mail_verify(request):
@@ -72,4 +75,7 @@ async def decode_reset_password(request):
 
     if payload.get("scope") != "reset_password":
         raise HTTPException(401, "Invalid scope for token")
-    return payload["email"]
+    email = payload.get("email")
+    if not email:
+        raise HTTPException(401, "Invalid email token")
+    return email

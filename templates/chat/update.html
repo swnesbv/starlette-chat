@@ -1,4 +1,3 @@
-
 {% extends "base.html" %}
 {% block title %} update MessageGroup {% endblock%}
 
@@ -9,7 +8,7 @@
 <form class="card" method="POST" enctype="multipart/form-data">
 
     <div class="card-body">
-    <textarea class="shadow-sm form-control" id="message" name="message" maxlength="333" spellcheck>{{ i.message }}</textarea>
+    <textarea class="shadow-sm form-control" id="message" name="message" maxlength="333" spellcheck>{{ message }}</textarea>
     </div>
 
     <div class="card-footer">
@@ -17,7 +16,7 @@
         submit
     </button>
     </div>
-    
+
 </form>
 
 {% endblock %}

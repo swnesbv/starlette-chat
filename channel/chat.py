@@ -9,7 +9,7 @@ from options_select.opt_slc import for_in, id_and_owner
 from auth_privileged.opt_slc import get_privileged_user
 
 from .models import MessageGroup, OneChat
-from .opt_slc import group_fernet
+from .opt_slc import group_fernet, decrypt_message
 
 templates = Jinja2Templates(directory="templates")
 
@@ -35,7 +35,13 @@ async def chat_update(request):
         if i is None:
             return PlainTextResponse("this is not your message..!", status_code=403)
         if request.method == "GET":
-            return templates.TemplateResponse(request, "chat/update.html", {"i": i})
+            # ИСПРАВЛЕНО: в форму — расшифрованный текст, а не Fernet-токен
+            f = group_fernet(i.id_group)
+            return templates.TemplateResponse(
+                request,
+                "chat/update.html",
+                {"i": i, "message": decrypt_message(f, i.message)},
+            )
 
         form = await request.form()
         message = form.get("message")

@@ -49,7 +49,7 @@ class MessageGroup(Base):
 
     owner: Mapped[user_fk]
     id_group: Mapped[int] = mapped_column(
-        ForeignKey("groups_ch.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("groups_ch.id", ondelete="CASCADE"), nullable=False, index=True
     )
 
     chat_user: Mapped["User"] = relationship(back_populates="user_chat")
@@ -87,7 +87,7 @@ class OneOneChat(Base):
 
     owner: Mapped[user_fk]
     one_one: Mapped[int] = mapped_column(
-        ForeignKey("collocutor.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("collocutor.id", ondelete="CASCADE"), nullable=False, index=True
     )
 
     one_one_user: Mapped["User"] = relationship(back_populates="user_one_one")

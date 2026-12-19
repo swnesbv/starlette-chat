@@ -3,7 +3,8 @@ from pathlib import Path
 
 import bcrypt
 import jwt
-from sqlalchemy import select
+from sqlalchemy import select, delete
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from starlette.datastructures import UploadFile
@@ -14,6 +15,7 @@ from starlette.templating import Jinja2Templates
 
 from img import img
 from account.models import User
+from auth_privileged.models import Privileged
 from mail.verify import verify_mail
 from db_config.settings import settings
 from db_config.storage_config import async_session
@@ -29,6 +31,17 @@ algorithm = settings.JWT_ALGORITHM
 templates = Jinja2Templates(directory="templates")
 
 
+def _email_token(email):
+    now = datetime.now(timezone.utc)
+    payload = {
+        "email": email,
+        "exp": now + timedelta(minutes=settings.EMAIL_TOKEN_EXPIRY_MINUTES),
+        "iat": now,
+        "scope": "email_verification",
+    }
+    return jwt.encode(payload, key, algorithm)
+
+
 async def user_register(request):
     if request.method == "POST":
         form = await request.form()
@@ -39,6 +52,9 @@ async def user_register(request):
             raise HTTPException(
                 HTTP_400_BAD_REQUEST, "name, email, password обязательны"
             )
+        # минимальная валидация: email также используется в путях загрузки файлов
+        if "@" not in email or "/" in email or "\\" in email or len(email) > 120:
+            raise HTTPException(HTTP_400_BAD_REQUEST, "Некорректный email")
 
         async with async_session() as session:
             if await left_right_first(session, User, User.name, name):
@@ -57,16 +73,14 @@ async def user_register(request):
                     created_at=datetime.now(),
                 )
             )
-            await session.commit()
+            try:
+                await session.commit()
+            except IntegrityError as exc:
+                raise HTTPException(
+                    HTTP_400_BAD_REQUEST, "name или email уже зарегистрированы"
+                ) from exc
 
-        now = datetime.now(timezone.utc)
-        payload = {
-            "email": email,
-            "exp": now + timedelta(minutes=settings.EMAIL_TOKEN_EXPIRY_MINUTES),
-            "iat": now,
-            "scope": "email_verification",
-        }
-        token = jwt.encode(payload, key, algorithm)
+        token = _email_token(email)
         link = f"{request.base_url}account/email-verify?token={token}"
         await verify_mail(f"Follow the link, confirm your email - {link}", email)
         return RedirectResponse(
@@ -89,18 +103,19 @@ async def user_login(request):
     async with async_session() as session:
         stmt = await session.execute(select(User).where(User.email == email))
         user = stmt.scalars().first()
-        if not user:
+        # пароль проверяем ПЕРВЫМ; единая ошибка — без перечисления email
+        if not user or not bcrypt.checkpw(
+            password.encode("utf-8"), user.password.encode("utf-8")
+        ):
             raise HTTPException(HTTP_400_BAD_REQUEST, "Invalid login")
         if user.privileged:
             return RedirectResponse("/privileged/login", status_code=302)
-        if not user.email_verified:
+        if not user.email_verified or not user.is_active:
             raise HTTPException(
                 401,
                 "Электронная почта не подтверждена. Проверьте свою почту, "
                 "чтобы узнать, как пройти верификацию.",
             )
-        if not bcrypt.checkpw(password.encode("utf-8"), user.password.encode("utf-8")):
-            raise HTTPException(HTTP_400_BAD_REQUEST, "Invalid password")
 
         user.last_login_date = datetime.now()
         await session.commit()
@@ -121,6 +136,7 @@ async def user_login(request):
         path="/",
         httponly=True,
         samesite="lax",
+        secure=not settings.DEBUG,
         max_age=settings.SESSION_EXPIRY_DAYS * 86400,
     )
     return response
@@ -149,6 +165,9 @@ async def user_update(request):
         del_obj = form.get("del_bool")
         has_file = isinstance(file, UploadFile) and file.filename
 
+        if name != i.name and await left_right_first(session, User, User.name, name):
+            raise HTTPException(HTTP_400_BAD_REQUEST, "name already registered..!")
+
         i.name = name
         i.modified_at = datetime.now()
         if has_file:
@@ -157,7 +176,10 @@ async def user_update(request):
             if i.file and Path(f".{i.file}").exists():
                 Path(f".{i.file}").unlink()
             i.file = None
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            raise HTTPException(HTTP_400_BAD_REQUEST, "name уже занят") from exc
 
     return RedirectResponse(f"/account/details/{id}", status_code=302)
 
@@ -177,6 +199,8 @@ async def user_delete(request):
         i = await left_right_first(session, User, User.id, id)
         if i is None:
             raise HTTPException(404, "Пользователь не найден")
+        # чистим privileged-записи (на старых БД без FK это единственный механизм)
+        await session.execute(delete(Privileged).where(Privileged.prv_in == id))
         await img.del_user(i.email)
         await session.delete(i)
         await session.commit()
@@ -212,14 +236,7 @@ async def resend_email(request):
             if user.email_verified:
                 raise HTTPException(400, "Электронная почта уже проверена!")
 
-        now = datetime.now(timezone.utc)
-        payload = {
-            "email": email,
-            "exp": now + timedelta(minutes=settings.EMAIL_TOKEN_EXPIRY_MINUTES),
-            "iat": now,
-            "scope": "email_verification",
-        }
-        token = jwt.encode(payload, key, algorithm)
+        token = _email_token(email)
         link = f"{request.base_url}account/email-verify?token={token}"
         await verify_mail(f"Follow the link, confirm your email - {link}", email)
         return RedirectResponse(

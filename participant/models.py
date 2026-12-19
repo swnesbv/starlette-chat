@@ -19,7 +19,7 @@ class PersonParticipant(Base):
 
     owner: Mapped[user_fk]
     community: Mapped[int] = mapped_column(
-        ForeignKey("groups_ch.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("groups_ch.id", ondelete="CASCADE"), nullable=False, index=True
     )
 
     participant_user: Mapped["User"] = relationship(back_populates="user_participant")
